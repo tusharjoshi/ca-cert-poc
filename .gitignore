@@ -1,0 +1,37 @@
+# (Removed Maven-specific sections as project migrated to Gradle)
+target/
+.gradle/
+build/
+
+# Ignore IDE files
+.idea/
+*.iml
+*.iws
+*.ipr
+.project
+.classpath
+.settings/
+.vscode/
+
+# Ignore certificate and key files
+*.der
+*.pem
+*.crt
+*.key
+*.p12
+*.jks
+*.keystore
+*.truststore
+
+# Ignore log files
+*.log
+
+# Ignore OS files
+.DS_Store
+Thumbs.db
+
+# Ignore temporary files
+*.tmp
+*.bak
+*.swp
+*~
