@@ -7,6 +7,10 @@ import org.bouncycastle.asn1.x509.*;
 import org.bouncycastle.cert.cmp.*;
 import org.bouncycastle.cert.crmf.CertificateRequestMessage;
 import org.bouncycastle.cert.crmf.CertificateRequestMessageBuilder;
+import org.bouncycastle.cert.crmf.PKMACBuilder;
+import org.bouncycastle.cert.crmf.PKMACValuesCalculator; // abstract
+import org.bouncycastle.cert.crmf.jcajce.JcePKMACValuesCalculator;
+import org.bouncycastle.operator.MacCalculator;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
@@ -35,7 +39,8 @@ public class CMPClient {
     private final X500Name issuer;
     private KeyPair keyPair;
     private byte[] senderKID;
-    private char[] sharedSecret;
+    private char[] sharedSecret; // shared secret for PBM (Password Based MAC) protection
+    private PKIMessage lastResponseMessage; // store last response for extraCerts access
     
     static {
         Security.addProvider(new BouncyCastleProvider());
@@ -63,6 +68,29 @@ public class CMPClient {
     public void setAuthentication(byte[] senderKID, char[] sharedSecret) {
         this.senderKID = senderKID;
         this.sharedSecret = sharedSecret;
+    }
+
+    /**
+     * Save extra certificates (chain) returned in CMP response.
+     * @param responseMsg PKIMessage received from CA
+     * @param filePath output file path (PEM)
+     */
+    public void saveExtraCerts(PKIMessage responseMsg, String filePath) throws Exception {
+        CMPCertificate[] extra = responseMsg.getExtraCerts();
+        if (extra == null || extra.length == 0) {
+            logger.info("No extraCerts present in response.");
+            return;
+        }
+        try (java.io.FileWriter fw = new java.io.FileWriter(filePath);
+             org.bouncycastle.openssl.jcajce.JcaPEMWriter pemWriter = new org.bouncycastle.openssl.jcajce.JcaPEMWriter(fw)) {
+            for (CMPCertificate cmpCertificate : extra) {
+                byte[] certBytes = cmpCertificate.getEncoded();
+                CertificateFactory cf = CertificateFactory.getInstance("X.509", "BC");
+                X509Certificate cert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(certBytes));
+                pemWriter.writeObject(cert);
+            }
+        }
+        logger.info("Saved {} extra certificates to {}", extra.length, filePath);
     }
     
     /**
@@ -144,10 +172,17 @@ public class CMPClient {
         if (senderKID != null && senderKID.length > 0) {
             msgBuilder.setSenderKID(senderKID);
         }
-        ContentSigner tempSigner = new JcaContentSignerBuilder("SHA256WithRSA")
-            .setProvider("BC")
-            .build(keyPair.getPrivate());
-        ProtectedPKIMessage message = msgBuilder.build(tempSigner);
+        ProtectedPKIMessage message;
+        if (sharedSecret != null && sharedSecret.length > 0) {
+            PKMACBuilder macBuilder = new PKMACBuilder(new JcePKMACValuesCalculator());
+            MacCalculator macCalculator = macBuilder.build(sharedSecret);
+            message = msgBuilder.build(macCalculator);
+        } else {
+            ContentSigner tempSigner = new JcaContentSignerBuilder("SHA256WithRSA")
+                .setProvider("BC")
+                .build(keyPair.getPrivate());
+            message = msgBuilder.build(tempSigner);
+        }
         
         // Send request to CA
         logger.info("Sending initialization request to CA: {}", caUrl);
@@ -155,6 +190,7 @@ public class CMPClient {
         
         // Parse response
         PKIMessage responseMsg = PKIMessage.getInstance(response);
+        this.lastResponseMessage = responseMsg;
         logger.info("Received response with body type: {}", responseMsg.getBody().getType());
         
         // Extract certificate from response
@@ -205,15 +241,23 @@ public class CMPClient {
         if (senderKID != null && senderKID.length > 0) {
             msgBuilder.setSenderKID(senderKID);
         }
-        ContentSigner tempSigner = new JcaContentSignerBuilder("SHA256WithRSA")
-            .setProvider("BC")
-            .build(keyPair.getPrivate());
-        ProtectedPKIMessage message = msgBuilder.build(tempSigner);
+        ProtectedPKIMessage message;
+        if (sharedSecret != null && sharedSecret.length > 0) {
+            PKMACBuilder macBuilder = new PKMACBuilder(new JcePKMACValuesCalculator());
+            MacCalculator macCalculator = macBuilder.build(sharedSecret);
+            message = msgBuilder.build(macCalculator);
+        } else {
+            ContentSigner tempSigner = new JcaContentSignerBuilder("SHA256WithRSA")
+                .setProvider("BC")
+                .build(keyPair.getPrivate());
+            message = msgBuilder.build(tempSigner);
+        }
         
         logger.info("Sending certification request to CA: {}", caUrl);
         byte[] response = sendCMPRequest(message.toASN1Structure().getEncoded());
         
         PKIMessage responseMsg = PKIMessage.getInstance(response);
+        this.lastResponseMessage = responseMsg;
         logger.info("Received response with body type: {}", responseMsg.getBody().getType());
         
         return extractCertificateFromResponse(responseMsg);
@@ -347,6 +391,20 @@ public class CMPClient {
      */
     public KeyPair getKeyPair() {
         return keyPair;
+    }
+
+    /**
+     * Provide externally loaded key pair (e.g., from PEM file).
+     * @param keyPair existing key pair
+     */
+    public void setKeyPair(KeyPair keyPair) {
+        this.keyPair = keyPair;
+    }
+    /**
+     * Get last CMP response (may be null if no request performed yet)
+     */
+    public PKIMessage getLastResponseMessage() {
+        return lastResponseMessage;
     }
     
     /**

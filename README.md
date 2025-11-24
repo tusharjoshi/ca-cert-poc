@@ -121,6 +121,25 @@ client.setAuthentication("endEntityUsername".getBytes(), "endEntityPassword".toC
 
 Ensure an End Entity is created in EJBCA with matching Subject DN and status NEW prior to enrollment.
 
+### OpenSSL Command Parity Example
+
+The following Java example (`OpenSslIrExample`) mirrors this OpenSSL CMP invocation:
+
+```bash
+openssl cmp -cmd ir \
+    -server ca-server:8081/pkix/ \
+    -ref 2733 -secret pass:somepassword \
+    -recipient '/C=IN/O=Customer Inc./CN=CustomerIssuingCA' \
+    -newkey key-x-x.pem -subject '/CN=device.customer.com' \
+    -certout /tmp/cert-0-0.pem -extracertsout /tmp/cacert-0-0.pem
+```
+
+Running the command
+
+```bash
+java -cp build/libs/ca-cert-poc-1.0-SNAPSHOT-all.jar com.example.cmp.OpenSslIrExample
+```
+
 ## CMP Protocol Overview
 
 The Certificate Management Protocol (CMP) is defined in RFC 4210 and provides a standardized way to manage certificates. This implementation supports:
